@@ -31,11 +31,21 @@ Future<YamlMap> _configOf(PatchClashConfig patchConfig) async {
 
 void main() {
   test('leaves the profile alone without picked keys', () async {
-    final config = await _configOf(const PatchClashConfig());
+    final config = await _configOf(
+      const PatchClashConfig(generalOverrideKeys: {}),
+    );
 
     for (final MapEntry(:key, :value) in _profile.entries) {
       expect(config[key], value, reason: key);
     }
+  });
+
+  test('enables unified-delay, tcp-concurrent, and ipv6 by default', () async {
+    final config = await _configOf(const PatchClashConfig());
+
+    expect(config['unified-delay'], true);
+    expect(config['tcp-concurrent'], true);
+    expect(config['ipv6'], true);
   });
 
   test('replaces only the picked keys', () async {

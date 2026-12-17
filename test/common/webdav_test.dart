@@ -38,14 +38,14 @@ void main() {
             '',
             302,
             headers: {
-              'location': ['http://other.example/target'],
+              'location': ['https://other.example/target'],
             },
           );
         }
         return ResponseBody.fromString('', 204);
       });
       final transport = DAVTransport(
-        uri: 'http://origin.example/base',
+        uri: 'https://origin.example/base',
         user: 'user',
         password: 'pass',
         dio: _dioWith(adapter),
@@ -71,14 +71,14 @@ void main() {
             '',
             302,
             headers: {
-              'location': ['http://origin.example/base/moved'],
+              'location': ['https://origin.example/base/moved'],
             },
           );
         }
         return ResponseBody.fromString('', 204);
       });
       final transport = DAVTransport(
-        uri: 'http://origin.example/base',
+        uri: 'https://origin.example/base',
         user: 'user',
         password: 'pass',
         dio: _dioWith(adapter),
@@ -112,7 +112,7 @@ void main() {
         return ResponseBody.fromString('', 204);
       });
       final transport = DAVTransport(
-        uri: 'http://origin.example/base',
+        uri: 'https://origin.example/base',
         user: 'user',
         password: 'pass',
         dio: _dioWith(adapter),
@@ -141,7 +141,7 @@ void main() {
       ),
     );
     return DAVTransport(
-      uri: 'http://origin.example/base',
+      uri: 'https://origin.example/base',
       user: 'user',
       password: 'pass',
       dio: _dioWith(adapter),
@@ -175,8 +175,8 @@ void main() {
           307,
           headers: {
             'location': [
-              'http://origin.example/first',
-              'http://origin.example/second',
+              'https://origin.example/first',
+              'https://origin.example/second',
             ],
           },
         );
@@ -184,7 +184,7 @@ void main() {
       return ResponseBody.fromString('', 204);
     });
     final transport = DAVTransport(
-      uri: 'http://origin.example/base',
+      uri: 'https://origin.example/base',
       user: 'user',
       password: 'pass',
       dio: _dioWith(adapter),
@@ -205,5 +205,37 @@ void main() {
       partialTransport('bytes 0-3/10').get('backup.zip'),
       throwsA(isA<DAVException>()),
     );
+  });
+
+  test('plaintext http WebDAV endpoints and downgrades are rejected', () async {
+    final adapter = _ScriptedAdapter((_) {
+      return ResponseBody.fromString(
+        '',
+        302,
+        headers: {
+          'location': ['http://downgraded.example/base'],
+        },
+      );
+    });
+    final plain = DAVTransport(
+      uri: 'http://origin.example/base',
+      user: 'user',
+      password: 'pass',
+      dio: _dioWith(adapter),
+    );
+    await expectLater(plain.options('probe'), throwsA(isA<DAVException>()));
+    expect(adapter.requests, isEmpty);
+
+    final downgraded = DAVTransport(
+      uri: 'https://origin.example/base',
+      user: 'user',
+      password: 'pass',
+      dio: _dioWith(adapter),
+    );
+    await expectLater(
+      downgraded.options('probe'),
+      throwsA(isA<DAVException>()),
+    );
+    expect(adapter.requests, hasLength(1));
   });
 }

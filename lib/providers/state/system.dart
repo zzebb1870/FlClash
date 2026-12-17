@@ -46,17 +46,12 @@ CoreOptions coreOptions(Ref ref) {
       (state) => (testUrl: state.testUrl, mitmCapture: state.mitm.capture),
     ),
   );
-  final (:checkCertificate, :delayTestTimeout) = ref.watch(
-    appSettingProvider.select(
-      (state) => (
-        checkCertificate: state.checkCertificate,
-        delayTestTimeout: state.delayTestTimeout,
-      ),
-    ),
+  final delayTestTimeout = ref.watch(
+    appSettingProvider.select((state) => state.delayTestTimeout),
   );
   return CoreOptions(
     testUrl: testUrl,
-    skipCertVerify: !checkCertificate,
+    skipCertVerify: false,
     delayTestTimeout: delayTestTimeout,
     mitmCapture: mitmCapture,
   );

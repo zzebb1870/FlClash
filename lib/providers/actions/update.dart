@@ -131,6 +131,7 @@ class UpdateAction extends _$UpdateAction {
     try {
       final release = await request.newestRelease(
         ref.read(appSettingProvider).updateChannel,
+        installedVersion: globalState.packageInfo.version,
       );
       tag = release['tag_name'] as String;
     } catch (error) {
@@ -208,6 +209,8 @@ class UpdateAction extends _$UpdateAction {
         tag: tag,
         name: name,
         directory: directory,
+        channel: ref.read(appSettingProvider).updateChannel,
+        installedVersion: globalState.packageInfo.version,
         cancelToken: cancelToken,
         onReceiveProgress: (received, total) {
           // Every chunk would otherwise rebuild the status on its own frame.

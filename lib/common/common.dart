@@ -15,6 +15,8 @@ export 'fixed.dart';
 export 'function.dart';
 export 'future.dart';
 export 'headers.dart';
+export 'huyun_update_client.dart';
+export 'huyun_update_crypto.dart';
 export 'indexing.dart';
 export 'input_entries.dart';
 export 'input_limits.dart';

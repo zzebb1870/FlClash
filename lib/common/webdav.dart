@@ -145,6 +145,7 @@ class DAVTransport {
     required Set<int> accept,
   }) async {
     final origin = resolve(path, collection: collection);
+    _requireHttps(method, path, origin, allowLoopback: true);
     var uri = origin;
     var retriedAuth = false;
     for (var redirects = 0; ; redirects++) {
@@ -166,7 +167,15 @@ class DAVTransport {
       }
       final location = _redirectTarget(response);
       if (location != null && redirects < _maxRedirects) {
-        uri = uri.resolveUri(location);
+        final next = uri.resolveUri(location);
+        _requireHttps(
+          method,
+          path,
+          next,
+          allowLoopback:
+              uri.scheme.toLowerCase() == 'http' && _isLoopbackHost(uri.host),
+        );
+        uri = next;
         continue;
       }
       throw DAVException(
@@ -212,6 +221,33 @@ class DAVTransport {
       return null;
     }
     return Uri.tryParse(location);
+  }
+
+  static bool _isLoopbackHost(String host) {
+    final normalized = host.toLowerCase();
+    return normalized == 'localhost' ||
+        normalized == '127.0.0.1' ||
+        normalized == '::1';
+  }
+
+  void _requireHttps(
+    String method,
+    String path,
+    Uri uri, {
+    bool allowLoopback = false,
+  }) {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'https') {
+      return;
+    }
+    if (allowLoopback && scheme == 'http' && _isLoopbackHost(uri.host)) {
+      return;
+    }
+    throw DAVException(
+      method: method,
+      path: path,
+      reasonPhrase: 'HTTPS is required',
+    );
   }
 
   bool _adoptChallenge(Response<dynamic> response) {

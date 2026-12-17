@@ -151,17 +151,20 @@ void main() {
     );
   });
 
-  test('turning the check off accepts an untrusted certificate', () {
-    final container = buildContainer(checkCertificate: false);
+  test(
+    'always rejects an untrusted certificate even if checkCertificate is off',
+    () {
+      final container = buildContainer(checkCertificate: false);
 
-    expect(
-      FlClashHttpOverrides.allowBadCertificate(
-        container,
-        _FakeCertificate(),
-        'example.com',
-        443,
-      ),
-      isTrue,
-    );
-  });
+      expect(
+        FlClashHttpOverrides.allowBadCertificate(
+          container,
+          _FakeCertificate(),
+          'example.com',
+          443,
+        ),
+        isFalse,
+      );
+    },
+  );
 }

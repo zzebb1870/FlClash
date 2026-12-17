@@ -552,7 +552,7 @@ void main() {
       const props = VpnProps();
       expect(props.enable, true);
       expect(props.systemProxy, true);
-      expect(props.ipv6, false);
+      expect(props.ipv6, true);
       expect(props.allowBypass, true);
       expect(props.dnsHijacking, false);
       expect(props.accessControlProps.enable, false);
@@ -965,7 +965,7 @@ void main() {
         GeneralOverrideKey.ipv6,
       });
       expect(config.tcpConcurrent, false);
-      expect(config.ipv6, false);
+      expect(config.ipv6, true);
       expect(config.unifiedDelay, true);
     });
 
@@ -1028,7 +1028,7 @@ void main() {
         findProcessMode: FindProcessMode.always,
         mode: Mode.global,
         logLevel: LogLevel.debug,
-        ipv6: true,
+        ipv6: false,
         tcpConcurrent: false,
         externalController: ExternalControllerStatus.open,
         secret: 'secret',
@@ -1068,7 +1068,7 @@ void main() {
         defaultClashConfig.copyWith(routingMark: 6666),
         defaultClashConfig.copyWith(globalUa: 'ua'),
         defaultClashConfig.copyWith(hosts: const {'a.test': '1.1.1.1'}),
-        defaultClashConfig.copyWith(dns: defaultDns.copyWith(ipv6: true)),
+        defaultClashConfig.copyWith(dns: defaultPatchDns.copyWith(ipv6: false)),
         defaultClashConfig.copyWith(
           tunOverrideKeys: {TunOverrideKey.strictRoute},
         ),
@@ -1452,7 +1452,7 @@ void main() {
       expect(config.currentProfileId, isNull);
       expect(config.appSettingProps.locale, isNull);
       expect(config.appSettingProps.acceptedDisclaimerVersion, 3);
-      expect(config.vpnProps.ipv6, false);
+      expect(config.vpnProps.ipv6, true);
       expect(config.vpnProps.accessControlProps.enable, true);
       expect(
         config.vpnProps.accessControlProps.mode,

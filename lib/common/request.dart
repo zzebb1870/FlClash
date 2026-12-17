@@ -9,26 +9,26 @@ import 'package:fl_clash/common/app_update.dart';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/exception.dart';
 import 'package:fl_clash/common/headers.dart';
+import 'package:fl_clash/common/huyun_update_client.dart';
 import 'package:fl_clash/common/print.dart';
-import 'package:fl_clash/common/release_asset.dart';
 import 'package:fl_clash/common/release_version.dart';
 import 'package:fl_clash/common/string.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/plugins/app.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:path/path.dart' show join;
 
 class Request {
-  static const _releasesPerPage = 100;
-  static const _releasePages = 5;
+  static const _maxRedirects = 5;
 
   late final Dio dio;
   late final Dio _clashDio;
 
-  /// Refuses an untrusted certificate even with the certificate check turned
-  /// off, because what it fetches is installed, on Windows as administrator.
+  /// Refuses an untrusted certificate even if TLS checks are toggled, because
+  /// updates are installed with elevated privileges.
   @visibleForTesting
   late final Dio releaseDio;
+
+  @visibleForTesting
+  late HuyunUpdateClient updateClient;
 
   String Function(Uri uri)? _proxyFor;
   String Function()? _userAgent;
@@ -46,7 +46,7 @@ class Request {
     dio.httpClientAdapter = _OverridesAwareAdapter(_verifyingClient);
     _clashDio = Dio();
     _clashDio.httpClientAdapter = _OverridesAwareAdapter(() {
-      final client = HttpClient();
+      final client = _verifyingClient();
       client.findProxy = (Uri uri) {
         if (_userAgent case final userAgent?) {
           client.userAgent = userAgent();
@@ -57,6 +57,7 @@ class Request {
     });
     releaseDio = Dio(BaseOptions(headers: {'User-Agent': browserUa}));
     releaseDio.httpClientAdapter = _OverridesAwareAdapter(_verifyingClient);
+    updateClient = HuyunUpdateClient(dio: releaseDio);
   }
 
   HttpClient _verifyingClient() => HttpClient()
@@ -65,31 +66,106 @@ class Request {
 
   String _findProxy(Uri uri) => _proxyFor?.call(uri) ?? 'DIRECT';
 
-  Future<Response<T>> _download<T>(String url, ResponseType responseType) {
+  static bool _isLoopbackHost(String host) {
+    final normalized = host.toLowerCase();
+    return normalized == 'localhost' ||
+        normalized == '127.0.0.1' ||
+        normalized == '::1';
+  }
+
+  void _requireHttps(Uri uri, String rawUrl, {bool allowLoopback = false}) {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'https') {
+      return;
+    }
+    if (allowLoopback && scheme == 'http' && _isLoopbackHost(uri.host)) {
+      return;
+    }
+    throw DioException.badCertificate(
+      requestOptions: RequestOptions(path: rawUrl),
+      error: const MessageException('HTTPS is required'),
+    );
+  }
+
+  Future<Response<T>> _download<T>(
+    String url,
+    ResponseType responseType,
+  ) async {
     final target = downloadTarget(url);
+    _requireHttps(target.uri, url, allowLoopback: true);
     final cancelToken = CancelToken();
-    return _clashDio
-        .getUri<T>(
-          target.uri,
-          options: Options(responseType: responseType, headers: target.headers),
-          cancelToken: cancelToken,
-          onReceiveProgress: (received, total) {
-            if (received > maxSubscriptionDownloadBytes ||
-                total > maxSubscriptionDownloadBytes) {
-              cancelToken.cancel('response exceeds download size limit');
-            }
-          },
-        )
-        .timeout(
-          downloadTimeoutDuration,
-          onTimeout: () {
-            cancelToken.cancel();
-            throw DioException.receiveTimeout(
-              timeout: downloadTimeoutDuration,
-              requestOptions: RequestOptions(path: url),
-            );
-          },
+    var currentUri = target.uri;
+    final headers = Map<String, Object>.from(target.headers);
+    final deadline = DateTime.now().add(downloadTimeoutDuration);
+
+    for (var hop = 0; hop <= _maxRedirects; hop++) {
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        throw DioException.receiveTimeout(
+          timeout: downloadTimeoutDuration,
+          requestOptions: RequestOptions(path: url),
         );
+      }
+      final response = await _clashDio
+          .getUri<T>(
+            currentUri,
+            options: Options(
+              responseType: responseType,
+              headers: headers,
+              followRedirects: false,
+              validateStatus: (status) =>
+                  status != null && status >= 200 && status < 400,
+            ),
+            cancelToken: cancelToken,
+            onReceiveProgress: (received, total) {
+              if (received > maxSubscriptionDownloadBytes ||
+                  total > maxSubscriptionDownloadBytes) {
+                cancelToken.cancel('response exceeds download size limit');
+              }
+            },
+          )
+          .timeout(
+            remaining,
+            onTimeout: () {
+              cancelToken.cancel();
+              throw DioException.receiveTimeout(
+                timeout: downloadTimeoutDuration,
+                requestOptions: RequestOptions(path: url),
+              );
+            },
+          );
+      final status = response.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        final location = response.headers.firstValue(
+          HttpHeaders.locationHeader,
+        );
+        if (location == null || location.isEmpty || hop == _maxRedirects) {
+          throw DioException.badResponse(
+            statusCode: status,
+            requestOptions: response.requestOptions,
+            response: response,
+          );
+        }
+        final next = currentUri.resolve(location);
+        _requireHttps(
+          next,
+          url,
+          allowLoopback:
+              currentUri.scheme.toLowerCase() == 'http' &&
+              _isLoopbackHost(currentUri.host),
+        );
+        if (next.origin != currentUri.origin) {
+          headers.remove(HttpHeaders.authorizationHeader);
+        }
+        currentUri = next;
+        continue;
+      }
+      return response;
+    }
+    throw DioException.receiveTimeout(
+      timeout: downloadTimeoutDuration,
+      requestOptions: RequestOptions(path: url),
+    );
   }
 
   Future<Response<Uint8List>> getFileResponseForUrl(String url) async =>
@@ -107,185 +183,54 @@ class Request {
     }
   }
 
-  /// Null when this build is current; throws when GitHub cannot be asked.
   Future<Map<String, dynamic>?> checkForUpdate(
     UpdateChannel channel, {
     required String installedVersion,
   }) async {
-    final release = await newestRelease(channel);
-    final remote = ReleaseVersion.tryParse(release['tag_name'] as String);
+    final manifest = await updateClient.fetchReleaseManifest(
+      channel,
+      installedVersion: installedVersion,
+    );
+    if (manifest == null) return null;
+    final remote = ReleaseVersion.tryParse(manifest.tagName);
     final installed = installedReleaseVersion(installedVersion);
-    return remote != null && remote > installed ? release : null;
+    return remote != null && remote > installed
+        ? manifest.toReleaseMap()
+        : null;
   }
 
-  Future<Map<String, dynamic>> newestRelease(UpdateChannel channel) {
-    return switch (channel) {
-      UpdateChannel.stable => latestRelease(),
-      UpdateChannel.pre => newestOfAllReleases(),
-    };
-  }
-
-  /// `releases/latest` never names a prerelease, so this reads the list. The
-  /// feed answers without the hourly API quota but carries no release body,
-  /// and holds only GitHub's ten newest entries, so each can be probed.
-  Future<Map<String, dynamic>> newestOfAllReleases() async {
-    try {
-      for (var page = 1; page <= _releasePages; page++) {
-        final response = await dio.get<List<dynamic>>(
-          'https://api.github.com/repos/$repository/releases',
-          queryParameters: {'per_page': _releasesPerPage, 'page': page},
-          options: Options(responseType: ResponseType.json),
-        );
-        final listed = response.data!;
-        final releases = {
-          for (final release in listed)
-            if (release case {'draft': false, 'tag_name': final String tag})
-              tag: release as Map<String, dynamic>,
-        };
-        for (final tag in _candidates(releases.keys)) {
-          if (releases[tag] case {
-            'assets': final List<dynamic> assets,
-          } when _namesChecksums(assets, tag)) {
-            return releases[tag]!;
-          }
-        }
-        if (listed.length < _releasesPerPage) {
-          break;
-        }
-      }
-      throw const FormatException('No release in the list');
-    } on DioException catch (error) {
-      commonPrint.log(
-        'release list API failed: ${compactError(error)}',
-        logLevel: LogLevel.warning,
-      );
-    }
-    final response = await dio.get<String>(
-      'https://github.com/$repository/releases.atom',
-      options: Options(responseType: ResponseType.plain),
+  Future<Map<String, dynamic>> newestRelease(
+    UpdateChannel channel, {
+    String installedVersion = '0.0.0',
+  }) async {
+    final manifest = await updateClient.fetchReleaseManifest(
+      channel,
+      installedVersion: installedVersion,
     );
-    for (final tag in _candidates(releaseTagsOfFeed(response.data ?? ''))) {
-      if (await _hasChecksums(tag)) return {'tag_name': tag};
+    if (manifest == null) {
+      throw const FormatException('No release available');
     }
-    throw const FormatException('No release in the feed');
-  }
-
-  Iterable<String> _candidates(Iterable<String> tags) =>
-      releaseTagsNewestFirst(tags).where(namesReleaseFiles);
-
-  bool _namesChecksums(List<dynamic> assets, String tag) {
-    final name = updateChecksumsName(tag);
-    return assets.any((asset) => asset is Map && asset['name'] == name);
-  }
-
-  /// The feed lists bare tags too, such as one whose release is still building.
-  Future<bool> _hasChecksums(String tag) async {
-    try {
-      await dio.headUri<void>(
-        releaseAssetUri(tag, updateChecksumsName(tag)),
-        options: Options(
-          followRedirects: false,
-          validateStatus: (status) => status != null && status < 400,
-        ),
-      );
-      return true;
-    } on DioException catch (error) {
-      if (error.response?.statusCode == HttpStatus.notFound) return false;
-      rethrow;
-    }
-  }
-
-  /// The release page redirect still answers once the hourly API quota is spent.
-  Future<Map<String, dynamic>> latestRelease() async {
-    try {
-      final response = await dio.get<Map<String, dynamic>>(
-        'https://api.github.com/repos/$repository/releases/latest',
-        options: Options(responseType: ResponseType.json),
-      );
-      return response.data!;
-    } on DioException catch (error) {
-      commonPrint.log(
-        'latest release API failed: ${compactError(error)}',
-        logLevel: LogLevel.warning,
-      );
-    }
-    final response = await dio.get<void>(
-      'https://github.com/$repository/releases/latest',
-      options: Options(
-        followRedirects: false,
-        validateStatus: (status) => status != null && status < 400,
-      ),
-    );
-    final location = response.headers.firstValue(HttpHeaders.locationHeader);
-    final segments = Uri.tryParse(location ?? '')?.pathSegments ?? const [];
-    final tagIndex = segments.indexOf('tag') + 1;
-    if (tagIndex == 0 || tagIndex >= segments.length) {
-      throw FormatException('No release tag in the redirect', location);
-    }
-    return {'tag_name': segments[tagIndex]};
+    return manifest.toReleaseMap();
   }
 
   Future<String> downloadVerifiedRelease({
     required String tag,
     required String name,
     required String directory,
+    UpdateChannel channel = UpdateChannel.stable,
+    String installedVersion = '0.0.0',
     ProgressCallback? onReceiveProgress,
     CancelToken? cancelToken,
   }) async {
-    final checksums = updateChecksumsName(tag);
-    final sums = await _releaseFile(
-      checksums,
-      () => releaseDio.getUri<String>(
-        releaseAssetUri(tag, checksums),
-        options: Options(responseType: ResponseType.plain),
-        cancelToken: cancelToken,
-      ),
+    return updateClient.downloadEncryptedAsset(
+      tag: tag,
+      name: name,
+      directory: directory,
+      channel: channel,
+      installedVersion: installedVersion,
+      onReceiveProgress: onReceiveProgress,
+      cancelToken: cancelToken,
     );
-    final expected = releaseChecksum(sums.data ?? '', name);
-    if (expected == null) {
-      throw ReleaseFileMissingException(name);
-    }
-    final path = join(directory, name);
-    final uri = releaseAssetUri(tag, name);
-    await _releaseFile(name, () async {
-      if (app case final android?) {
-        await android.downloadFile(
-          uri,
-          path,
-          title: name,
-          onReceiveProgress: onReceiveProgress ?? (_, _) {},
-          cancelToken: cancelToken ?? CancelToken(),
-        );
-      } else {
-        await releaseDio.downloadUri(
-          uri,
-          path,
-          onReceiveProgress: onReceiveProgress,
-          cancelToken: cancelToken,
-        );
-      }
-    });
-    if (await fileSha256(path) != expected) {
-      throw ReleaseNotVerifiedException(name);
-    }
-    return path;
-  }
-}
-
-// DownloadManager reports an HTTP failure by its status code.
-Future<T> _releaseFile<T>(String name, Future<T> Function() fetch) async {
-  try {
-    return await fetch();
-  } on DioException catch (error) {
-    if (error.response?.statusCode == HttpStatus.notFound) {
-      throw ReleaseFileMissingException(name);
-    }
-    rethrow;
-  } on SystemDownloadException catch (error) {
-    if (error.reason == HttpStatus.notFound) {
-      throw ReleaseFileMissingException(name);
-    }
-    rethrow;
   }
 }
 
@@ -329,19 +274,6 @@ class _OverridesAwareAdapter implements HttpClientAdapter {
     _closed = true;
     _inner?.close(force: force);
     _inner = null;
-  }
-}
-
-final _feedLink = RegExp(r'<link\b[^>]*\bhref="([^"]+)"');
-
-@visibleForTesting
-Iterable<String> releaseTagsOfFeed(String feed) sync* {
-  for (final match in _feedLink.allMatches(feed)) {
-    final segments = Uri.tryParse(match[1]!)?.pathSegments ?? const [];
-    final tagIndex = segments.indexOf('tag') + 1;
-    if (tagIndex > 0 && tagIndex < segments.length) {
-      yield segments[tagIndex];
-    }
   }
 }
 
@@ -412,8 +344,6 @@ Uint8List decompressUnlabeled(Uint8List bytes) {
   );
 }
 
-/// A stray `%` throws [ArgumentError]; a valid escape of bytes that are not
-/// UTF-8, such as `%FF`, throws [FormatException].
 String? _tryDecodeComponent(String value) {
   try {
     return Uri.decodeComponent(value);
@@ -440,7 +370,6 @@ String? getFileNameForDisposition(String? disposition) {
   );
   if (fileNamePointKey.isNotEmpty) {
     final res = parameters[fileNamePointKey]?.split("''") ?? [];
-    // RFC 6266 §3: a field that does not decode is ignored.
     final decoded = res.length >= 2 ? _tryDecodeComponent(res[1]) : null;
     if (decoded != null) {
       return decoded;

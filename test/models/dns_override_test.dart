@@ -161,8 +161,10 @@ void main() {
       expect(_decode(json).dnsOverrideKeys, config.dnsOverrideKeys);
     });
 
-    test('a fresh config overrides nothing', () {
-      expect(const PatchClashConfig().dnsOverrideKeys, isEmpty);
+    test('a fresh config enables DNS IPv6 override by default', () {
+      const config = PatchClashConfig();
+      expect(config.dnsOverrideKeys, {DnsOverrideKey.ipv6});
+      expect(config.dns.ipv6, isTrue);
     });
 
     test('the baseline a profile without DNS is given stays minimal', () {

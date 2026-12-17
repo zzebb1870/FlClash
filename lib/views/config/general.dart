@@ -373,10 +373,11 @@ class GeneralView extends ConsumerWidget {
   List<Widget> _requestItems() {
     return [
       const UaItem(),
-      _appSettingToggle(
+      ConfigToggleItem(
         title: (l) => l.checkCertificate,
-        select: (state) => state.checkCertificate,
-        update: (state, value) => state.copyWith(checkCertificate: value),
+        enabled: false,
+        selector: appSettingProvider.select((_) => true),
+        onChanged: (_, _) {},
       ),
     ];
   }

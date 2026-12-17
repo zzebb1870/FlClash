@@ -15,7 +15,6 @@ const _remaining = {
   'lib/common/app_update.dart -> lib/plugins/app.dart',
   'lib/common/launch.dart -> lib/plugins/app.dart',
   'lib/common/mitm_trust.dart -> lib/plugins/app.dart',
-  'lib/common/request.dart -> lib/plugins/app.dart',
   'lib/common/tray.dart -> lib/providers/providers.dart',
 };
 

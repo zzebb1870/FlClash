@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/release_asset.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
@@ -22,26 +22,82 @@ import '../helpers/app_paths.dart';
 import '../helpers/test_app.dart';
 import '../helpers/host_scaffold.dart';
 
-class _ReleaseAdapter implements HttpClientAdapter {
-  _ReleaseAdapter({required this.sums, required this.asset});
+class _TestUpdateClient extends HuyunUpdateClient {
+  _TestUpdateClient({
+    this.tag = 'v0.8.96',
+    this.body,
+    this.gate,
+    this.failCheck = false,
+    this.downloadHandler,
+  }) : super(dio: Dio());
 
-  final String sums;
-  final ResponseBody Function() asset;
+  final String? tag;
+  final String? body;
+  final Future<void>? gate;
+  final bool failCheck;
+  Future<String> Function({
+    required String tag,
+    required String name,
+    required String directory,
+    ProgressCallback? onReceiveProgress,
+    CancelToken? cancelToken,
+  })?
+  downloadHandler;
+  var requests = 0;
 
   @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async {
-    if (options.uri.path.endsWith('/${updateChecksumsName('v0.8.96')}')) {
-      return ResponseBody.fromString(sums, 200);
+  Future<HuyunReleaseManifest?> fetchReleaseManifest(
+    UpdateChannel channel, {
+    required String installedVersion,
+    CancelToken? cancelToken,
+  }) async {
+    requests++;
+    await gate;
+    if (failCheck) {
+      throw DioException.connectionError(
+        requestOptions: RequestOptions(path: '/u/fc386/check'),
+        reason: 'offline',
+      );
     }
-    return asset();
+    final releaseTag = tag;
+    if (releaseTag == null) return null;
+    return HuyunReleaseManifest(
+      tagName: releaseTag,
+      prerelease: releaseTag.contains('-'),
+      body: body ?? '',
+      publishedAt: '2026-12-18T00:00:00Z',
+      assets: const {},
+      endpoint: HuyunUpdateEndpoint(
+        baseUri: Uri.https('198.51.100.10:60000'),
+        path: '/u/fc386',
+        x25519PublicKey: Uint8List(32),
+        priority: 1,
+      ),
+    );
   }
 
   @override
-  void close({bool force = false}) {}
+  Future<String> downloadEncryptedAsset({
+    required String tag,
+    required String name,
+    required String directory,
+    required UpdateChannel channel,
+    required String installedVersion,
+    ProgressCallback? onReceiveProgress,
+    CancelToken? cancelToken,
+  }) {
+    final handler = downloadHandler;
+    if (handler == null) {
+      throw ReleaseFileMissingException(name);
+    }
+    return handler(
+      tag: tag,
+      name: name,
+      directory: directory,
+      onReceiveProgress: onReceiveProgress,
+      cancelToken: cancelToken,
+    );
+  }
 }
 
 const _runningVersion = '0.8.95';
@@ -62,61 +118,29 @@ const _bulletsOnly =
 String _bodyWith(String payload) =>
     '$_bulletsOnly\n<!-- flclash:changelog:json\n$payload\n-->\n';
 
-class _FeedAdapter implements HttpClientAdapter {
-  _FeedAdapter(this.release, {this.gate});
-
-  final Map<String, dynamic> release;
-  final Future<void>? gate;
-  var requests = 0;
-
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async {
-    requests++;
-    await gate;
-    return ResponseBody.fromString(
-      jsonEncode(release),
-      200,
-      headers: {
-        Headers.contentTypeHeader: [Headers.jsonContentType],
-      },
-    );
-  }
-
-  @override
-  void close({bool force = false}) {}
-}
-
-class _FailingAdapter implements HttpClientAdapter {
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async => throw DioException.connectionError(
-    requestOptions: options,
-    reason: 'offline',
-  );
-
-  @override
-  void close({bool force = false}) {}
-}
-
-/// Answers the release check with a release of this [body]; [tag] defaults to
-/// one newer than the running build.
-_FeedAdapter _serveRelease(
+_TestUpdateClient _serveRelease(
   String? body, {
   String? tag = 'v0.8.96',
   Future<void>? gate,
+  Future<String> Function({
+    required String tag,
+    required String name,
+    required String directory,
+    ProgressCallback? onReceiveProgress,
+    CancelToken? cancelToken,
+  })?
+  downloadHandler,
 }) {
-  final previous = request.dio.httpClientAdapter;
-  final adapter = _FeedAdapter({'tag_name': ?tag, 'body': body}, gate: gate);
-  request.dio.httpClientAdapter = adapter;
-  addTearDown(() => request.dio.httpClientAdapter = previous);
-  return adapter;
+  final previous = request.updateClient;
+  final client = _TestUpdateClient(
+    tag: tag,
+    body: body,
+    gate: gate,
+    downloadHandler: downloadHandler,
+  );
+  request.updateClient = client;
+  addTearDown(() => request.updateClient = previous);
+  return client;
 }
 
 Future<UpdateCheckOutcome> checkUpdate(
@@ -372,10 +396,8 @@ void main() {
   group('a build that updates itself', () {
     const asset = 'FlClash-0.8.96-android-arm64.apk';
     final package = utf8.encode('package');
-    final digest = sha256.convert(package).toString();
     late Directory home;
     late SelfUpdateAsset? Function() resolveAsset;
-    late HttpClientAdapter adapter;
     late Future<bool> Function(Uri) launch;
     late List<Uri> launched;
 
@@ -383,7 +405,6 @@ void main() {
       home = await Directory.systemTemp.createTemp('self_update');
       await useAppPaths(home);
       resolveAsset = resolveSelfUpdateAsset;
-      adapter = request.releaseDio.httpClientAdapter;
       launch = launchReleasePage;
       launched = [];
       launchReleasePage = (uri) async {
@@ -400,7 +421,6 @@ void main() {
 
     tearDown(() async {
       resolveSelfUpdateAsset = resolveAsset;
-      request.releaseDio.httpClientAdapter = adapter;
       launchReleasePage = launch;
       await home.delete(recursive: true);
     });
@@ -418,9 +438,19 @@ void main() {
 
     bool shows(String text) => find.text(text).evaluate().isNotEmpty;
 
-    Future<ProviderContainer> startUpdate(WidgetTester tester) async {
+    Future<ProviderContainer> startUpdate(
+      WidgetTester tester, {
+      Future<String> Function({
+        required String tag,
+        required String name,
+        required String directory,
+        ProgressCallback? onReceiveProgress,
+        CancelToken? cancelToken,
+      })?
+      downloadHandler,
+    }) async {
       final container = await pumpApp(tester);
-      _serveRelease(_bulletsOnly);
+      _serveRelease(_bulletsOnly, downloadHandler: downloadHandler);
       final shown = checkUpdate(container, user: true);
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, 'Update'));
@@ -430,12 +460,20 @@ void main() {
     }
 
     testWidgets('reports a file that fails its check', (tester) async {
-      request.releaseDio.httpClientAdapter = _ReleaseAdapter(
-        sums: '$digest  $asset\n',
-        asset: () => ResponseBody.fromBytes(utf8.encode('tampered'), 200),
+      final container = await startUpdate(
+        tester,
+        downloadHandler:
+            ({
+              required tag,
+              required name,
+              required directory,
+              onReceiveProgress,
+              cancelToken,
+            }) async {
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+              throw ReleaseNotVerifiedException(name);
+            },
       );
-
-      final container = await startUpdate(tester);
       expect(container.read(appUpdateStateProvider), isA<UpdateDownloading>());
       await settleUntil(tester, () => shows('Update failed'));
       await tester.pumpAndSettle();
@@ -453,17 +491,22 @@ void main() {
     testWidgets('opens the release page for a file the release lacks', (
       tester,
     ) async {
-      request.releaseDio.httpClientAdapter = _ReleaseAdapter(
-        sums: '$digest  FlClash-0.8.96-android-armv7.apk\n',
-        asset: () => ResponseBody.fromBytes(package, 200),
-      );
-
       final printed = <String>[];
       final previousPrint = debugPrint;
       debugPrint = (message, {wrapWidth}) => printed.add(message ?? '');
       addTearDown(() => debugPrint = previousPrint);
 
-      final container = await startUpdate(tester);
+      final container = await startUpdate(
+        tester,
+        downloadHandler:
+            ({
+              required tag,
+              required name,
+              required directory,
+              onReceiveProgress,
+              cancelToken,
+            }) async => throw ReleaseFileMissingException(name),
+      );
       await settleUntil(tester, () => launched.isNotEmpty);
       await tester.pump();
 
@@ -485,12 +528,22 @@ void main() {
     testWidgets('downloads without blocking and waits to install', (
       tester,
     ) async {
-      request.releaseDio.httpClientAdapter = _ReleaseAdapter(
-        sums: '$digest  $asset\n',
-        asset: () => ResponseBody.fromBytes(package, 200),
+      final container = await startUpdate(
+        tester,
+        downloadHandler:
+            ({
+              required tag,
+              required name,
+              required directory,
+              onReceiveProgress,
+              cancelToken,
+            }) async {
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+              final target = File('$directory/$name')
+                ..writeAsBytesSync(package);
+              return target.path;
+            },
       );
-
-      final container = await startUpdate(tester);
       expect(find.byType(ModalRoute), findsNothing);
       await settleUntil(
         tester,
@@ -817,14 +870,21 @@ void main() {
 
     testWidgets('cancelling the download reports nothing', (tester) async {
       final partial = '${home.path}/update/$asset';
-      final body = StreamController<Uint8List>();
-      addTearDown(body.close);
-      request.releaseDio.httpClientAdapter = _ReleaseAdapter(
-        sums: '$digest  $asset\n',
-        asset: () => ResponseBody(body.stream, 200),
+      final container = await startUpdate(
+        tester,
+        downloadHandler:
+            ({
+              required tag,
+              required name,
+              required directory,
+              onReceiveProgress,
+              cancelToken,
+            }) async {
+              File('$directory/$name').createSync(recursive: true);
+              await cancelToken!.whenCancel;
+              throw cancelToken.cancelError!;
+            },
       );
-
-      final container = await startUpdate(tester);
       await settleUntil(tester, () => File(partial).existsSync());
       container.read(updateActionProvider.notifier).cancelDownload();
       await settleUntil(
@@ -889,9 +949,9 @@ void main() {
     tester,
   ) async {
     final container = await pumpApp(tester);
-    final previous = request.dio.httpClientAdapter;
-    request.dio.httpClientAdapter = _FailingAdapter();
-    addTearDown(() => request.dio.httpClientAdapter = previous);
+    final previous = request.updateClient;
+    request.updateClient = _TestUpdateClient(failCheck: true);
+    addTearDown(() => request.updateClient = previous);
 
     final shown = checkUpdate(container, user: true);
     await tester.pumpAndSettle();

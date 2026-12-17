@@ -62,24 +62,32 @@ void main() {
     expect(find.text(l.updateChannel), findsNothing);
   });
 
-  testWidgets('lists no override until one is added', (tester) async {
+  testWidgets('lists default kernel overrides and allows adding testUrl', (
+    tester,
+  ) async {
     await pumpGeneralView(tester);
     final l = currentAppLocalizations;
 
-    expect(find.text(l.tcpConcurrent), findsNothing);
+    expect(find.text(l.unifiedDelay), findsOneWidget);
+    expect(find.text(l.tcpConcurrent), findsOneWidget);
+    expect(find.text('IPv6'), findsOneWidget);
     expect(find.text(l.testUrl), findsNothing);
     expect(find.textContaining(l.generalOverrideDesc), findsOneWidget);
 
     await tester.tap(find.text(l.addOverrideEntry));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(l.tcpConcurrent));
+    await tester.tap(find.text(l.testUrl));
     await tester.pumpAndSettle();
     await tester.tapAt(Offset.zero);
     await tester.pumpAndSettle();
 
-    expect(config().generalOverrideKeys, {GeneralOverrideKey.tcpConcurrent});
-    expect(config().tcpConcurrent, defaultClashConfig.tcpConcurrent);
-    expect(find.text(l.tcpConcurrent), findsOneWidget);
+    expect(config().generalOverrideKeys, {
+      GeneralOverrideKey.unifiedDelay,
+      GeneralOverrideKey.tcpConcurrent,
+      GeneralOverrideKey.ipv6,
+      GeneralOverrideKey.testUrl,
+    });
+    expect(find.text(l.testUrl), findsOneWidget);
   });
 
   testWidgets('statistics hold the process lookup on until turned off', (

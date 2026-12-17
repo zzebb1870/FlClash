@@ -53,15 +53,12 @@ class FlClashHttpOverrides extends HttpOverrides {
     String host,
     int port,
   ) {
-    final checkCertificate = container.read(
-      appSettingProvider.select((state) => state.checkCertificate),
-    );
     commonPrint.log(
-      'untrusted certificate for $host:$port issued by ${certificate.issuer}, '
-      'check: $checkCertificate',
+      'rejected untrusted certificate for $host:$port issued by '
+      '${certificate.issuer}',
       logLevel: LogLevel.warning,
     );
-    return !checkCertificate;
+    return false;
   }
 
   @override

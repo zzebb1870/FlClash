@@ -1035,7 +1035,7 @@ _PatchClashConfig _$PatchClashConfigFromJson(Map<String, dynamic> json) =>
       logLevel:
           $enumDecodeNullable(_$LogLevelEnumMap, json['log-level']) ??
           LogLevel.error,
-      ipv6: json['ipv6'] as bool? ?? false,
+      ipv6: json['ipv6'] as bool? ?? true,
       findProcessMode:
           $enumDecodeNullable(
             _$FindProcessModeEnumMap,
@@ -1063,10 +1063,10 @@ _PatchClashConfig _$PatchClashConfigFromJson(Map<String, dynamic> json) =>
           ? defaultTun
           : Tun.safeFormJson(json['tun'] as Map<String, Object?>?),
       dns: json['dns'] == null
-          ? defaultDns
+          ? defaultPatchDns
           : Dns.safeDnsFromJson(json['dns'] as Map<String, Object?>),
       dnsOverrideKeys: json['dns-override-keys'] == null
-          ? const {}
+          ? defaultDnsOverrideKeys
           : _dnsOverrideKeysFromJson(json['dns-override-keys'] as List),
       tunOverride: json['tun-override'] == null
           ? defaultProfileTun
@@ -1097,7 +1097,7 @@ _PatchClashConfig _$PatchClashConfigFromJson(Map<String, dynamic> json) =>
       geoUpdateInterval: (json['geo-update-interval'] as num?)?.toInt() ?? 24,
       testUrl: json['test-url'] as String? ?? defaultTestUrl,
       generalOverrideKeys: json['general-override-keys'] == null
-          ? const {}
+          ? defaultGeneralOverrideKeys
           : _generalOverrideKeysFromJson(json['general-override-keys'] as List),
       mitm: json['mitm'] == null
           ? defaultMitm

@@ -107,26 +107,6 @@ void main() {
         asn: 64500,
       ),
     ),
-    IpQualitySource.ipApiCom: (
-      {
-        'status': 'success',
-        'isp': 'Example Hosting',
-        'org': 'Example Cloud',
-        'as': 'AS64501 Example Hosting',
-        'mobile': false,
-        'proxy': true,
-        'hosting': true,
-      },
-      const IpQuality(
-        ip: _ip,
-        type: IpType.hosting,
-        reports: [
-          IpSourceReport(source: IpQualitySource.ipApiCom, proxy: true),
-        ],
-        organization: 'Example Cloud',
-        asn: 64501,
-      ),
-    ),
     IpQualitySource.ipQuery: (
       {
         'ip': _ip,
@@ -265,7 +245,6 @@ void main() {
       lookup.adapter.requested.map((uri) => uri.toString()),
       unorderedEquals([
         'https://ident.me/json',
-        'http://ip-api.com/json/$_ip?fields=status,isp,org,as,mobile,proxy,hosting',
         'https://api.ipquery.io/$_ip?format=json',
         'https://iplocate.io/api/lookup/$_ip',
         'https://proxycheck.io/v3/$_ip',
@@ -315,7 +294,7 @@ void main() {
 
     expect(quality.type, IpType.business);
     expect(quality.score, isNull);
-    expect(lookup.adapter.requested, hasLength(6));
+    expect(lookup.adapter.requested, hasLength(5));
   });
 
   test('takes silence on hosting and mobile as residential', () async {
@@ -350,10 +329,6 @@ void main() {
               (
                 source: IpQualitySource.identMe,
                 status: IpQualitySourceStatus.ipMismatch,
-              ),
-              (
-                source: IpQualitySource.ipApiCom,
-                status: IpQualitySourceStatus.failed,
               ),
               (
                 source: IpQualitySource.ipQuery,

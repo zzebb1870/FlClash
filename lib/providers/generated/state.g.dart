@@ -544,7 +544,7 @@ final class CoreOptionsProvider
   }
 }
 
-String _$coreOptionsHash() => r'ef7cb84b1c8ad89180f56c91cf863376c1ff9db5';
+String _$coreOptionsHash() => r'9ec39e775e9efe30d341c08658aaaeb0091742bc';
 
 @ProviderFor(configInputs)
 final configInputsProvider = ConfigInputsProvider._();

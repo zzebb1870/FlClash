@@ -30,11 +30,7 @@ const _scoring = [
   IpQualitySource.proxyCheck,
 ];
 
-const _fallbacks = [
-  IpQualitySource.identMe,
-  IpQualitySource.ipApiCom,
-  IpQualitySource.ipApiIs,
-];
+const _fallbacks = [IpQualitySource.identMe, IpQualitySource.ipApiIs];
 
 typedef _Answer = ({
   IpSourceReport report,
@@ -148,9 +144,9 @@ IpQualitySourceStatus _statusOf(Object error) {
 String _urlOf(IpQualitySource source, String ip) {
   return switch (source) {
     IpQualitySource.identMe => 'https://ident.me/json',
-    // ip-api.com serves HTTPS only on its paid plan.
-    IpQualitySource.ipApiCom =>
-      'http://ip-api.com/json/$ip?fields=status,isp,org,as,mobile,proxy,hosting',
+    IpQualitySource.ipApiCom => throw UnsupportedError(
+      'Plaintext ip-api.com source is disabled',
+    ),
     IpQualitySource.ipQuery => 'https://api.ipquery.io/$ip?format=json',
     IpQualitySource.ipLocate => 'https://iplocate.io/api/lookup/$ip',
     IpQualitySource.proxyCheck => 'https://proxycheck.io/v3/$ip',
