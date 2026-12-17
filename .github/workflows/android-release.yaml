@@ -122,10 +122,9 @@ jobs:
           if [[ "${{ steps.ver.outputs.is_stable }}" == "true" ]]; then
             extra+=(--env stable)
           fi
-          dart tool/package.dart android "${extra[@]}" -v
-          (cd dist && sha256sum -- *.apk > SHA256SUMS)
+          dart tool/package.dart android --tag "${{ inputs.tag }}" "${extra[@]}" -v
           ls -la dist/
-          cat dist/SHA256SUMS
+          cat dist/*-SHA256SUMS
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
