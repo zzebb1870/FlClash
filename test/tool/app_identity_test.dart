@@ -106,11 +106,11 @@ void main() {
   test('Android installs and labels the launcher as the app', () {
     expect(
       _read('android/common/src/main/res/values/strings.xml'),
-      contains('<string name="app_name">$appName</string>'),
+      contains('<string name="app_name">$appDisplayName</string>'),
     );
     expect(
       _read('android/app/build.gradle.kts'),
-      contains('applicationId = "$packageName"'),
+      contains('applicationId = "com.a7976dbk.a386yh"'),
     );
   });
 }

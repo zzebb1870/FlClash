@@ -180,4 +180,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(config().testUrl, 'https://probe.test/204');
   });
+
+  testWidgets('defaults delay test timeout to 2000 ms', (tester) async {
+    await pumpGeneralView(tester);
+    final l = currentAppLocalizations;
+
+    expect(find.text(l.delayTestTimeout), findsOneWidget);
+    expect(find.text('2000 ms'), findsOneWidget);
+    expect(container.read(appSettingProvider).delayTestTimeout, 2000);
+  });
 }

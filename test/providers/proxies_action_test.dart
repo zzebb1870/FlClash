@@ -773,12 +773,12 @@ void main() {
       final container = _delayContainer(buildContainer);
       container
           .read(appSettingProvider.notifier)
-          .update((state) => state.copyWith(delayTestTimeout: 2000));
+          .update((state) => state.copyWith(delayTestTimeout: 1000));
 
       await actionOf(container).delayTest(const [_proxy]);
 
       expect(probes.single.url, _testUrl);
-      expect(probes.single.timeout, 2000);
+      expect(probes.single.timeout, 1000);
     });
 
     test('probes a node that appears twice only once', () async {

@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/common/app_update.dart';
+import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/exception.dart';
+import 'package:fl_clash/common/huyun_update_client.dart';
 import 'package:fl_clash/common/l10n_labels.dart';
 import 'package:fl_clash/common/request.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -35,22 +36,34 @@ import '../helpers/test_profiles.dart';
 import '../plugins/code_forge/support.dart';
 import '../helpers/host_scaffold.dart';
 
-class _PendingAdapter implements HttpClientAdapter {
-  final response = Completer<ResponseBody>();
+class _PendingUpdateClient extends HuyunUpdateClient {
+  _PendingUpdateClient() : super(dio: Dio());
+
+  final gate = Completer<void>();
   int requests = 0;
 
   @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) {
+  Future<HuyunReleaseManifest?> fetchReleaseManifest(
+    UpdateChannel channel, {
+    required String installedVersion,
+    CancelToken? cancelToken,
+  }) async {
     requests++;
-    return response.future;
+    await gate.future;
+    return HuyunReleaseManifest(
+      tagName: 'v0.0.0',
+      prerelease: false,
+      body: '',
+      publishedAt: '2026-12-18T00:00:00Z',
+      assets: const {},
+      endpoint: HuyunUpdateEndpoint(
+        baseUri: Uri.https('198.51.100.10:60000'),
+        path: '/u/fc386',
+        x25519PublicKey: Uint8List(32),
+        priority: 1,
+      ),
+    );
   }
-
-  @override
-  void close({bool force = false}) {}
 }
 
 class _TestScripts extends Scripts {
@@ -264,6 +277,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(AboutView), findsOneWidget);
+    expect(find.text(appDisplayName), findsOneWidget);
     expect(find.text('Telegram'), findsOneWidget);
     final neutralPlate = find.ancestor(
       of: find.byGlyph(AppGlyphs.code),
@@ -441,10 +455,10 @@ void main() {
     tester,
   ) async {
     final container = _containerFor(tester);
-    final originalAdapter = request.dio.httpClientAdapter;
-    addTearDown(() => request.dio.httpClientAdapter = originalAdapter);
-    final adapter = _PendingAdapter();
-    request.dio.httpClientAdapter = adapter;
+    final originalClient = request.updateClient;
+    addTearDown(() => request.updateClient = originalClient);
+    final client = _PendingUpdateClient();
+    request.updateClient = client;
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -461,17 +475,9 @@ void main() {
 
     await tester.tap(find.text('Check for updates'));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(adapter.requests, 1);
+    expect(client.requests, 1);
 
-    adapter.response.complete(
-      ResponseBody.fromString(
-        jsonEncode({'tag_name': 'v0.0.0'}),
-        200,
-        headers: {
-          Headers.contentTypeHeader: [Headers.jsonContentType],
-        },
-      ),
-    );
+    client.gate.complete();
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
