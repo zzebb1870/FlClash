@@ -99,6 +99,16 @@ class Preferences {
     await preferences?.setInt('upgradeVersion', version);
   }
 
+  Future<int> getHuyunUpgradeVersion() async {
+    final preferences = await _store.value;
+    return preferences?.getInt('huyunUpgradeVersion') ?? 0;
+  }
+
+  Future<void> setHuyunUpgradeVersion(int version) async {
+    final preferences = await _store.value;
+    await preferences?.setInt('huyunUpgradeVersion', version);
+  }
+
   Future<void> saveShareState(SharedState shareState) async {
     final preferences = await _store.value;
     await preferences?.setString('sharedState', json.encode(shareState));

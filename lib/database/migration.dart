@@ -45,6 +45,11 @@ interface class MigrationStore {
 
   Future<void> setUpgradeVersion(int version) =>
       preferences.setUpgradeVersion(version);
+
+  Future<int> getHuyunUpgradeVersion() => preferences.getHuyunUpgradeVersion();
+
+  Future<void> setHuyunUpgradeVersion(int version) =>
+      preferences.setHuyunUpgradeVersion(version);
 }
 
 class Migration {
@@ -73,10 +78,17 @@ class Migration {
     9: _dropSystemRed,
   };
 
+  static const huyunUpgradeVersion = 1;
+
+  static const Map<int, Config Function(Config config)> _huyunUpgrades = {
+    1: _applyHuyunDefaults,
+  };
+
   Future<Config> run() async {
     final configMap = await _store.getConfigMap();
     final config = await _migrate(configMap);
-    return _upgrade(config, installed: configMap != null);
+    final upgraded = await _upgrade(config, installed: configMap != null);
+    return _upgradeHuyun(upgraded, installed: configMap != null);
   }
 
   Future<Config> _upgrade(Config config, {required bool installed}) async {
@@ -94,6 +106,24 @@ class Migration {
       return config;
     }
     await _store.setUpgradeVersion(upgradeVersion);
+    return upgraded;
+  }
+
+  Future<Config> _upgradeHuyun(Config config, {required bool installed}) async {
+    final from = await _store.getHuyunUpgradeVersion();
+    if (from >= huyunUpgradeVersion) {
+      return config;
+    }
+    var upgraded = config;
+    if (installed) {
+      for (var version = from + 1; version <= huyunUpgradeVersion; version++) {
+        upgraded = _huyunUpgrades[version]!(upgraded);
+      }
+    }
+    if (upgraded != config && !await _store.saveConfig(upgraded)) {
+      return config;
+    }
+    await _store.setHuyunUpgradeVersion(huyunUpgradeVersion);
     return upgraded;
   }
 
@@ -321,6 +351,32 @@ List<String> _replacing(List<String> hosts, Map<String, List<String>> former) {
         ],
       },
   ];
+}
+
+Config _applyHuyunDefaults(Config config) {
+  final clash = config.patchClashConfig;
+  return config.copyWith(
+    appSettingProps: config.appSettingProps.copyWith(
+      delayTestTimeout: defaultDelayTestTimeout,
+      autoCheckUpdate: true,
+      checkCertificate: true,
+    ),
+    vpnProps: config.vpnProps.copyWith(ipv6: true),
+    patchClashConfig: clash.copyWith(
+      unifiedDelay: true,
+      tcpConcurrent: true,
+      ipv6: true,
+      generalOverrideKeys: {
+        ...clash.generalOverrideKeys,
+        ...defaultGeneralOverrideKeys,
+      },
+      dns: clash.dns.copyWith(ipv6: true),
+      dnsOverrideKeys: {
+        ...clash.dnsOverrideKeys,
+        ...defaultDnsOverrideKeys,
+      },
+    ),
+  );
 }
 
 bool _isV0(Map<String, Object?>? configMap) =>

@@ -590,6 +590,116 @@ void main() {
         expect(config.themeProps.primaryColor, 0xFF123456);
         expect(store.upgradeVersion, 0);
       });
+
+      test('overrides legacy timeout and kernel defaults once on upgrade '
+          'while keeping other settings', () async {
+        final configMap = _createConfigMap();
+        (configMap['appSettingProps']! as Map<String, Object?>)
+          ..['delayTestTimeout'] = 8000
+          ..['autoCheckUpdate'] = false
+          ..['checkCertificate'] = false;
+        (configMap['vpnProps']! as Map<String, Object?>)['ipv6'] = false;
+        final clashMap =
+            configMap['patchClashConfig']! as Map<String, Object?>;
+        clashMap
+          ..['mixed-port'] = 7899
+          ..['unified-delay'] = false
+          ..['tcp-concurrent'] = false
+          ..['ipv6'] = false
+          ..['general-override-keys'] = [GeneralOverrideKey.testUrl.path]
+          ..['dns-override-keys'] = [DnsOverrideKey.nameserver.path];
+        (clashMap['dns']! as Map<String, Object?>)['ipv6'] = false;
+
+        final store = _FakeMigrationStore(
+          configMap: configMap,
+          version: Migration.currentVersion,
+          upgradeVersion: Migration.upgradeVersion,
+          huyunUpgradeVersion: 0,
+        );
+
+        final config = await Migration(store: store).run();
+
+        expect(config.appSettingProps.delayTestTimeout, defaultDelayTestTimeout);
+        expect(config.appSettingProps.autoCheckUpdate, isTrue);
+        expect(config.appSettingProps.checkCertificate, isTrue);
+        expect(config.vpnProps.ipv6, isTrue);
+        expect(config.patchClashConfig.mixedPort, 7899);
+        expect(config.patchClashConfig.unifiedDelay, isTrue);
+        expect(config.patchClashConfig.tcpConcurrent, isTrue);
+        expect(config.patchClashConfig.ipv6, isTrue);
+        expect(
+          config.patchClashConfig.generalOverrideKeys,
+          containsAll({
+            GeneralOverrideKey.testUrl,
+            ...defaultGeneralOverrideKeys,
+          }),
+        );
+        expect(config.patchClashConfig.dns.ipv6, isTrue);
+        expect(
+          config.patchClashConfig.dnsOverrideKeys,
+          containsAll({DnsOverrideKey.nameserver, ...defaultDnsOverrideKeys}),
+        );
+        expect(store.savedConfig, config);
+        expect(store.huyunUpgradeVersion, Migration.huyunUpgradeVersion);
+        expect(store.events, [
+          'getConfigMap',
+          'getVersion',
+          'saveConfig',
+          'setHuyunUpgradeVersion',
+        ]);
+
+        final later = _FakeMigrationStore(
+          configMap: jsonDecode(
+            jsonEncode(
+              config.copyWith.appSettingProps(delayTestTimeout: 5000),
+            ),
+          ),
+          version: store.version,
+          upgradeVersion: store.upgradeVersion,
+          huyunUpgradeVersion: store.huyunUpgradeVersion,
+        );
+        final kept = await Migration(store: later).run();
+
+        expect(kept.appSettingProps.delayTestTimeout, 5000);
+        expect(later.events, ['getConfigMap', 'getVersion']);
+      });
+
+      test('stamps huyun upgrade version on fresh install without rewriting', () async {
+        final store = _FakeMigrationStore(
+          configMap: null,
+          version: Migration.currentVersion,
+          upgradeVersion: Migration.upgradeVersion,
+          huyunUpgradeVersion: 0,
+        );
+
+        final config = await Migration(store: store).run();
+
+        expect(config.appSettingProps.delayTestTimeout, defaultDelayTestTimeout);
+        expect(store.huyunUpgradeVersion, Migration.huyunUpgradeVersion);
+        expect(store.events, [
+          'getConfigMap',
+          'getVersion',
+          'setHuyunUpgradeVersion',
+        ]);
+      });
+
+      test('retries huyun upgrade on next launch when saving fails', () async {
+        final configMap = _createConfigMap();
+        (configMap['appSettingProps']! as Map<String, Object?>)
+            ['delayTestTimeout'] = 8000;
+        final store = _FakeMigrationStore(
+          configMap: configMap,
+          version: Migration.currentVersion,
+          upgradeVersion: Migration.upgradeVersion,
+          huyunUpgradeVersion: 0,
+          configSaveResult: false,
+        );
+
+        final config = await Migration(store: store).run();
+
+        expect(config.appSettingProps.delayTestTimeout, 8000);
+        expect(store.huyunUpgradeVersion, 0);
+      });
     });
 
     test('keeps what it can read of a damaged current config', () async {
@@ -652,6 +762,7 @@ class _FakeMigrationStore implements MigrationStore {
 
   int version;
   int upgradeVersion;
+  int huyunUpgradeVersion;
   Config? savedConfig;
   MigrationData? restoredData;
   bool didClearClashConfig = false;
@@ -660,6 +771,7 @@ class _FakeMigrationStore implements MigrationStore {
     required this.configMap,
     required this.version,
     this.upgradeVersion = Migration.upgradeVersion,
+    this.huyunUpgradeVersion = Migration.huyunUpgradeVersion,
     this.clashConfigMap,
     this.configSaveResult = true,
     this.available = true,
@@ -721,5 +833,14 @@ class _FakeMigrationStore implements MigrationStore {
   Future<void> setUpgradeVersion(int version) async {
     events.add('setUpgradeVersion');
     upgradeVersion = version;
+  }
+
+  @override
+  Future<int> getHuyunUpgradeVersion() async => huyunUpgradeVersion;
+
+  @override
+  Future<void> setHuyunUpgradeVersion(int version) async {
+    events.add('setHuyunUpgradeVersion');
+    huyunUpgradeVersion = version;
   }
 }
