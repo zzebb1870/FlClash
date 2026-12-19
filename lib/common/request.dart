@@ -9,6 +9,7 @@ import 'package:fl_clash/common/app_update.dart';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/exception.dart';
 import 'package:fl_clash/common/headers.dart';
+import 'package:fl_clash/common/huyun_remote_policy.dart';
 import 'package:fl_clash/common/huyun_update_client.dart';
 import 'package:fl_clash/common/print.dart';
 import 'package:fl_clash/common/release_version.dart';
@@ -181,6 +182,19 @@ class Request {
       );
       rethrow;
     }
+  }
+
+  HuyunRemotePolicy? get latestRemotePolicy => updateClient.lastPolicy;
+
+  Future<HuyunRemotePolicy?> fetchRemotePolicy(
+    UpdateChannel channel, {
+    required String installedVersion,
+  }) async {
+    await updateClient.fetchReleaseManifest(
+      channel,
+      installedVersion: installedVersion,
+    );
+    return updateClient.lastPolicy;
   }
 
   Future<Map<String, dynamic>?> checkForUpdate(

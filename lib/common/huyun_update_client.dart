@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:fl_clash/common/exception.dart';
+import 'package:fl_clash/common/huyun_remote_policy.dart';
 import 'package:fl_clash/common/huyun_update_crypto.dart';
 import 'package:fl_clash/common/print.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -150,6 +151,9 @@ class HuyunUpdateClient {
   final DateTime Function() _clock;
 
   final Map<String, HuyunReleaseManifest> _cachedManifests = {};
+  HuyunRemotePolicy? _lastPolicy;
+
+  HuyunRemotePolicy? get lastPolicy => _lastPolicy;
 
   Uint8List _ed25519Pk() =>
       b64uDecode(_ed25519PublicKeyB64, expectedLen: hyfcKeyLen);
@@ -472,6 +476,7 @@ class HuyunUpdateClient {
     if (respTs is! int || (_nowSeconds() - respTs).abs() > _clockSkewSeconds) {
       throw const HyfcCryptoException('manifest timestamp out of window');
     }
+    _lastPolicy = HuyunRemotePolicy.tryParse(manifest['policy']);
     final rel = manifest['release'];
     if (rel == null) {
       return null;

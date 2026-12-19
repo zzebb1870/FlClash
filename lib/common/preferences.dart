@@ -109,6 +109,26 @@ class Preferences {
     await preferences?.setInt('huyunUpgradeVersion', version);
   }
 
+  Future<int> getHuyunPolicyRev() async {
+    final preferences = await _store.value;
+    return preferences?.getInt('huyunRemotePolicyRev') ?? 0;
+  }
+
+  Future<void> setHuyunPolicyRev(int rev) async {
+    final preferences = await _store.value;
+    await preferences?.setInt('huyunRemotePolicyRev', rev);
+  }
+
+  Future<String> getHuyunNoticeId() async {
+    final preferences = await _store.value;
+    return preferences?.getString('huyunRemoteNoticeId') ?? '';
+  }
+
+  Future<void> setHuyunNoticeId(String id) async {
+    final preferences = await _store.value;
+    await preferences?.setString('huyunRemoteNoticeId', id);
+  }
+
   Future<void> saveShareState(SharedState shareState) async {
     final preferences = await _store.value;
     await preferences?.setString('sharedState', json.encode(shareState));

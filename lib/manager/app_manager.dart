@@ -113,6 +113,9 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
       if (ref.read(patchClashConfigProvider).mitm.enable) {
         unawaited(ref.read(mitmTrustStateProvider.notifier).refresh());
       }
+      unawaited(
+        ref.read(updateActionProvider.notifier).syncRemotePolicyIfDue(),
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
           return;

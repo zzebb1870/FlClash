@@ -3,9 +3,12 @@ part of '../action.dart';
 @Riverpod(keepAlive: true)
 class UpdateAction extends _$UpdateAction {
   CancelToken? _cancelToken;
+  DateTime? _lastPolicySyncAt;
 
   @override
-  void build() {}
+  void build() {
+    _lastPolicySyncAt = DateTime.now();
+  }
 
   UpdateState get _state => ref.read(appUpdateStateProvider);
 
@@ -44,6 +47,8 @@ class UpdateAction extends _$UpdateAction {
         ref.read(appSettingProvider).updateChannel,
         installedVersion: globalState.packageInfo.version,
       );
+      _lastPolicySyncAt = DateTime.now();
+      await applyRemotePolicy(request.latestRemotePolicy);
     } catch (error) {
       commonPrint.log(
         'checkForUpdate failed: ${compactError(error)}',
@@ -391,6 +396,94 @@ class UpdateAction extends _$UpdateAction {
       failure.tag,
       currentAppLocalizations.updateInstallFailed,
     );
+  }
+
+  Future<bool> applyRemotePolicy(HuyunRemotePolicy? policy) async {
+    if (policy == null || policy.rev <= 0) {
+      return false;
+    }
+    try {
+      final installed = installedReleaseVersion(
+        globalState.packageInfo.version,
+      );
+      if (!policy.appliesToVersion(installed)) {
+        return false;
+      }
+      var applied = false;
+      final lastRev = await preferences.getHuyunPolicyRev();
+      if (policy.rev > lastRev) {
+        if (policy.hasSettings) {
+          final current = ref.read(configProvider);
+          final updated = policy.applyTo(current);
+          if (updated != current) {
+            if (updated.appSettingProps != current.appSettingProps) {
+              ref.read(appSettingProvider.notifier).value =
+                  updated.appSettingProps;
+            }
+            if (updated.vpnProps != current.vpnProps) {
+              ref.read(vpnSettingProvider.notifier).value = updated.vpnProps;
+            }
+            if (updated.patchClashConfig != current.patchClashConfig) {
+              ref.read(patchClashConfigProvider.notifier).value =
+                  updated.patchClashConfig;
+            }
+            if (!await preferences.saveConfig(ref.read(configProvider))) {
+              return false;
+            }
+          }
+        }
+        await preferences.setHuyunPolicyRev(policy.rev);
+        applied = true;
+        commonPrint.log('Applied remote policy rev=${policy.rev}');
+      }
+      final notice = policy.notice;
+      if (notice != null) {
+        final seenNoticeId = await preferences.getHuyunNoticeId();
+        if (seenNoticeId != notice.id) {
+          await preferences.setHuyunNoticeId(notice.id);
+          final url = notice.url;
+          dialogs.showBanner(
+            notice.displayText,
+            level: notice.level,
+            onTap: url == null ? null : () => unawaited(dialogs.openUrl(url)),
+          );
+        }
+      }
+      return applied;
+    } catch (error) {
+      commonPrint.log(
+        'applyRemotePolicy failed: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+      return false;
+    }
+  }
+
+  Future<void> syncRemotePolicyIfDue({
+    Duration interval = const Duration(hours: 6),
+  }) async {
+    if (_state is! UpdateIdle ||
+        !ref.read(appSettingProvider).autoCheckUpdate) {
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastPolicySyncAt != null &&
+        now.difference(_lastPolicySyncAt!) < interval) {
+      return;
+    }
+    _lastPolicySyncAt = now;
+    try {
+      final policy = await request.fetchRemotePolicy(
+        ref.read(appSettingProvider).updateChannel,
+        installedVersion: globalState.packageInfo.version,
+      );
+      await applyRemotePolicy(policy);
+    } catch (error) {
+      commonPrint.log(
+        'syncRemotePolicyIfDue failed: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+    }
   }
 
   Future<void> _showUpdateFailure(String tag, String message) async {
